@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1.0" />
+<title>亲密连麦 · 房间</title>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+
+<style>
+    body {
+        background: #0d0508;
+        color: #ffb3c6;
+        font-family: system-ui;
+        text-align: center;
+        padding: 20px;
+    }
+
+    h1 {
+        font-size: 1.6rem;
+        margin-bottom: 10px;
+    }
+
+    input, button {
+        width: 85%;
+        padding: 14px;
+        margin: 10px 0;
+        border-radius: 25px;
+        border: 1px solid #ff5c8a;
+        background: rgba(255,92,138,0.15);
+        color: #ffb3c6;
+        font-size: 1rem;
+    }
+
+    button {
+        background: rgba(255,92,138,0.3);
+    }
+
+    .bar {
+        height: 30px;
+        margin: 15px auto;
+        border-radius: 15px;
+        background: rgba(255,255,255,0.08);
+        overflow: hidden;
+    }
+
+    .fill {
+        height: 100%;
+        width: 0%;
+        transition: width 0.1s;
+    }
+
+    .local { background: linear-gradient(90deg,#ff5c8a,#ff9ebd); }
+    .remote { background: linear-gradient(90deg,#7fdcff,#b3e5ff); }
+
+    #log {
+        margin-top: 20px;
+        font-size: 0.9rem;
+        opacity: 0.7;
+    }
+</style>
+</head>
+
+<body>
+<h1>💞 亲密连麦</h1>
+
+<input id="room" placeholder="输入房间号（如 520）" />
+<br/>
+<button onclick="join()">加入房间</button>
+
+<div class="bar"><div class="fill local" id="local"></div></div>
+<div class="bar"><div class="fill remote" id="remote"></div></div>
+
+<div id="log">请输入房间号</div>
+
+<script>
+/* ===== 换成你自己的 Firebase ===== */
+const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    databaseURL: "https://YOUR_PROJECT-default-rtdb.firebaseio.com",
+    projectId: "YOUR_PROJECT"
+};
+
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+const pc = new RTCPeerConnection({
+    iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+});
+
+let localStream;
+let roomId;
+
+navigator.mediaDevices.getUserMedia({
+    audio: {
+        echoCancellation: true,
+        noiseSuppression: false,
+        autoGainControl: false
+    }
+}).then(stream => {
+    localStream = stream;
+    stream.getTracks().forEach(t => pc.addTrack(t, stream));
+});
+
+function join() {
+    roomId = document.getElementById("room").value.trim();
+    if (!roomId) return alert("请输入房间号");
+
+    document.getElementById("log").innerText = "已加入房间：" + roomId;
+    listen();
+}
+
+function listen() {
+    const ref = db.ref("rooms/" + roomId);
+
+    pc.onicecandidate = e => {
+        if (e.candidate) {
+            ref.child("candidates").push(JSON.stringify(e.candidate));
+        }
+    };
+
+    ref.child("offer").on("value", async snap => {
+        if (snap.exists() && !pc.currentRemoteDescription) {
+            await pc.setRemoteDescription(JSON.parse(snap.val()));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            ref.child("answer").set(JSON.stringify(answer));
+        }
+    });
+
+    ref.child("answer").on("value", snap => {
+        if (snap.exists()) {
+            pc.setRemoteDescription(JSON.parse(snap.val()));
+        }
+    });
+
+    ref.child("candidates").on("child_added", snap => {
+        pc.addIceCandidate(new RTCIceCandidate(JSON.parse(snap.val())));
+    });
+
+    pc.ontrack = e => {
+        const audio = new Audio();
+        audio.srcObject = e.streams[0];
+        audio.play();
+        document.getElementById("log").innerText = "已连接对方";
+    };
+
+    pc.createOffer().then(offer => {
+        pc.setLocalDescription(offer);
+        ref.child("offer").set(JSON.stringify(offer));
+    });
+}
+</script>
+</body>
+</html>
